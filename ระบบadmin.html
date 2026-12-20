@@ -1,0 +1,177 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Admin · ผู้ช่วยงานหมั้น</title>
+  <style>
+    body { margin:0; font-family: system-ui, -apple-system, sans-serif; background:#f5f2ea; color:#272522; padding:24px; }
+    .wrap { max-width:960px; margin:0 auto; }
+    .card { background:#fffdf8; border:1px solid #dfd3bc; border-radius:16px; padding:20px; margin-bottom:18px; }
+    .stats { display:grid; grid-template-columns:repeat(auto-fit,minmax(180px,1fr)); gap:12px; }
+    .stat { background:#f5f2ea; border-radius:12px; padding:14px; }
+    .stat b { display:block; font-size:1.5rem; color:#4a5a40; }
+    .row { display:grid; grid-template-columns:220px 1fr; gap:10px; align-items:center; margin-bottom:10px; }
+    input, select { width:100%; padding:9px 10px; border:1px solid #cfc2a8; border-radius:8px; }
+    button { padding:9px 14px; border:0; border-radius:999px; background:#4a5a40; color:#fff; cursor:pointer; }
+    button.warn { background:#b86446; }
+    table { width:100%; border-collapse:collapse; font-size:14px; }
+    th, td { border-bottom:1px solid #e7decb; padding:8px; text-align:left; }
+    .sched-row { display:grid; grid-template-columns:70px 100px 1fr 1fr auto; gap:8px; margin-bottom:8px; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <h1>หลังบ้านผู้ช่วยงานหมั้น</h1>
+
+    <div class="card" id="loginCard">
+      <h3>เข้าสู่ระบบแอดมิน</h3>
+      <div class="row">
+        <label>รหัสผ่าน (ตรงกับ Config.admin_pass_hash)</label>
+        <input id="passInput" type="password" placeholder="ใส่รหัสผ่าน" />
+      </div>
+      <button id="loginBtn">โหลดข้อมูลหลังบ้าน</button>
+      <div id="loginMsg" style="margin-top:8px;color:#b86446;"></div>
+    </div>
+
+    <div id="panel" style="display:none;">
+      <div class="stats" style="margin-bottom:18px;">
+        <div class="card stat"><span>ยอดยืนยันแล้ว</span><b id="sumConfirmed">0</b></div>
+        <div class="card stat"><span>ยอดรอตรวจสอบ</span><b id="sumPending">0</b></div>
+        <div class="card stat"><span>จำนวนรายการโอน</span><b id="sumCount">0</b></div>
+      </div>
+
+      <div class="card">
+        <h3>ตั้งค่าหลักของงาน (Config)</h3>
+        <div id="configFields"></div>
+        <button id="saveConfigBtn">บันทึกการตั้งค่า</button>
+      </div>
+
+      <div class="card">
+        <h3>กำหนดการพิธีหมั้น (Schedule)</h3>
+        <div id="scheduleEditor"></div>
+        <button type="button" id="addSchedBtn">+ เพิ่มแถวกำหนดการ</button>
+        <button id="saveSchedBtn">บันทึกกำหนดการ</button>
+      </div>
+
+      <div class="card">
+        <h3>รายการโอนเงิน & ตรวจสลิป (Gifts)</h3>
+        <table>
+          <thead><tr><th>ผู้โอน</th><th>ยอดเงิน</th><th>เวลา</th><th>สลิป</th><th>สถานะ</th><th>จัดการ</th></tr></thead>
+          <tbody id="giftsBody"></tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbzt-78F52WH4JH_W8nv62c3o9CQOfJuJdv0vvF5kpOXvd0KM8VnXcPcN4jZJdb0HmD2eA/exec';
+    const CONFIG_KEYS = ['couple_names','event_datetime','event_date_label','venue_name','bank_info','live_url'];
+    let passHash = '';
+    let scheduleData = [];
+
+    async function apiPost(payload) {
+      const res = await fetch(SCRIPT_URL, {
+        method: 'POST',
+        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+        body: JSON.stringify({ ...payload, passHash })
+      });
+      return res.json();
+    }
+
+    document.getElementById('loginBtn').onclick = async () => {
+      passHash = document.getElementById('passInput').value.trim();
+      const data = await apiPost({ action: 'admin_summary' });
+      if (data.status === 'unauthorized') {
+        document.getElementById('loginMsg').textContent = 'รหัสผ่านไม่ถูกต้อง';
+        return;
+      }
+      document.getElementById('loginCard').style.display = 'none';
+      document.getElementById('panel').style.display = 'block';
+      renderConfig(data.config || {});
+      scheduleData = data.schedule || [];
+      renderSchedule();
+      renderGifts(data.gifts || []);
+    };
+
+    function renderConfig(cfg) {
+      const el = document.getElementById('configFields');
+      el.innerHTML = CONFIG_KEYS.map(k => `
+        <div class="row">
+          <label>${k}</label>
+          <input data-cfg="${k}" value="${String(cfg[k] || '').replace(/"/g,'&quot;')}" />
+        </div>
+      `).join('');
+    }
+
+    document.getElementById('saveConfigBtn').onclick = async () => {
+      const config = {};
+      document.querySelectorAll('[data-cfg]').forEach(i => config[i.dataset.cfg] = i.value);
+      const r = await apiPost({ action: 'save_config', config });
+      alert(r.status === 'success' ? 'บันทึก Config แล้ว' : 'ผิดพลาด: ' + r.status);
+    };
+
+    function renderSchedule() {
+      const el = document.getElementById('scheduleEditor');
+      el.innerHTML = scheduleData.map((s, idx) => `
+        <div class="sched-row">
+          <input type="number" value="${s.order ?? idx + 1}" data-s="order" data-i="${idx}" />
+          <input value="${s.time || ''}" placeholder="07:09" data-s="time" data-i="${idx}" />
+          <input value="${s.title || ''}" placeholder="ชื่อพิธี" data-s="title" data-i="${idx}" />
+          <input value="${s.note || ''}" placeholder="หมายเหตุ" data-s="note" data-i="${idx}" />
+          <button type="button" class="warn" onclick="delSched(${idx})">ลบ</button>
+        </div>
+      `).join('');
+    }
+
+    window.delSched = (idx) => { scheduleData.splice(idx, 1); renderSchedule(); };
+    document.getElementById('addSchedBtn').onclick = () => {
+      scheduleData.push({ order: scheduleData.length + 1, time: '', title: '', note: '' });
+      renderSchedule();
+    };
+    document.getElementById('saveSchedBtn').onclick = async () => {
+      document.querySelectorAll('.sched-row').forEach((row, idx) => {
+        scheduleData[idx] = {
+          order: Number(row.querySelector('[data-s="order"]').value || idx + 1),
+          time: row.querySelector('[data-s="time"]').value,
+          title: row.querySelector('[data-s="title"]').value,
+          note: row.querySelector('[data-s="note"]').value
+        };
+      });
+      const r = await apiPost({ action: 'save_schedule', schedule: scheduleData });
+      alert(r.status === 'success' ? 'บันทึกกำหนดการแล้ว' : 'ผิดพลาด: ' + r.status);
+    };
+
+    function renderGifts(gifts) {
+      let confirmed = 0, pending = 0;
+      gifts.forEach(g => {
+        const amt = Number(g.amount || 0);
+        if (g.status === 'ยืนยันแล้ว') confirmed += amt;
+        else pending += amt;
+      });
+      document.getElementById('sumConfirmed').textContent = confirmed.toLocaleString() + ' บาท';
+      document.getElementById('sumPending').textContent = pending.toLocaleString() + ' บาท';
+      document.getElementById('sumCount').textContent = gifts.length + ' รายการ';
+
+      document.getElementById('giftsBody').innerHTML = gifts.map(g => `
+        <tr>
+          <td>${g.name || ''}</td>
+          <td>${Number(g.amount || 0).toLocaleString()}</td>
+          <td>${g.transferTime || '-'}</td>
+          <td>${g.slipUrl && g.slipUrl.startsWith('http') ? `<a href="${g.slipUrl}" target="_blank">ดูสลิป</a>` : '-'}</td>
+          <td>${g.status || 'รอตรวจสอบ'}</td>
+          <td>
+            <button onclick="setStatus(${g.row}, 'ยืนยันแล้ว')">ยืนยัน</button>
+            <button class="warn" onclick="setStatus(${g.row}, 'รอตรวจสอบ')">รอตรวจ</button>
+          </td>
+        </tr>
+      `).join('');
+    }
+
+    window.setStatus = async (row, status) => {
+      const r = await apiPost({ action: 'update_gift_status', row, status });
+      if (r.status === 'success') document.getElementById('loginBtn').click();
+    };
+  </script>
+</body>
+</html>
